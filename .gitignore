@@ -2,4 +2,13 @@ node_modules
 # Keep environment variables out of version control
 .env
 .env.*
+
+# Google Cloud Service Account credentials
+gserviceacc.json
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!nest-cli.json
 gserviceacc.json
