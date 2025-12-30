@@ -1,0 +1,249 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+enum LessonType {
+  VIDEO
+  TEXT
+  QUIZ
+  DOCUMENT
+}
+
+enum PricingModel {
+  ONE_TIME_PURCHASE  // Compra única
+  SUBSCRIPTION_ONLY  // Apenas assinatura
+  BOTH              // Ambos os modelos
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  TRIAL
+}
+
+enum SubscriptionPlanInterval {
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  name      String
+  role      Role     @default(STUDENT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  createdCourses Course[]       @relation("CourseCreator")
+  enrollments    Enrollment[]
+  progress       Progress[]
+  payments       Payment[]
+  subscriptions  Subscription[]
+
+  @@map("users")
+}
+
+model Course {
+  id          String   @id @default(uuid())
+  title       String
+  description String   @db.Text
+  price       Float
+  thumbnail   String?
+  published   Boolean  @default(false)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Pricing configuration
+  pricingModel         PricingModel @default(ONE_TIME_PURCHASE)
+  requiresSubscription Boolean      @default(false)
+
+  // Relations
+  createdBy              User                     @relation("CourseCreator", fields: [createdById], references: [id])
+  lessons                Lesson[]
+  enrollments            Enrollment[]
+  payments               Payment[]
+  subscriptionPlanCourse SubscriptionPlanCourse[]
+  chapters               Chapter[]
+
+  @@map("courses")
+}
+
+model Chapter {
+  id          String   @id @default(uuid())
+  title       String
+  description String?  @db.Text
+  order       Int
+  courseId    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  course  Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons Lesson[]
+
+  @@map("chapters")
+}
+
+model Lesson {
+  id          String      @id @default(uuid())
+  title       String
+  description String?     @db.Text
+  type        LessonType  @default(VIDEO)
+  videoUrl    String?
+  content     String?     @db.Text
+  duration    Int         @default(0)
+  order       Int
+  isPublished Boolean     @default(false)
+  courseId    String
+  chapterId   String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  course   Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  chapter  Chapter?   @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  progress Progress[]
+
+  @@map("lessons")
+}
+
+model Enrollment {
+  id          String    @id @default(uuid())
+  userId      String
+  courseId    String
+  purchasedAt DateTime  @default(now())
+  expiresAt   DateTime? // null = lifetime access
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+
+  @@unique([userId, courseId])
+  @@map("enrollments")
+}
+
+model Progress {
+  id             String   @id @default(uuid())
+  userId         String
+  lessonId       String
+  completed      Boolean  @default(false)
+  watchedDuration Int     @default(0) // in seconds
+  lastWatchedAt  DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id])
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@map("progress")
+}
+
+model Payment {
+  id         String        @id @default(uuid())
+  userId     String
+  courseId   String
+  amount     Float
+  status     PaymentStatus @default(PENDING)
+  provider   String // "stripe", "mercadopago", etc
+  externalId String? // ID from payment provider
+  metadata   String? @db.Text // JSON with additional data
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+
+  @@map("payments")
+}
+// Append this to the end of your schema.prisma file
+
+model SubscriptionPlan {
+  id          String                   @id @default(uuid())
+  name        String                   // Ex: "Básico", "Premium", "Enterprise"
+  description String?                  @db.Text
+  price       Float
+  interval    SubscriptionPlanInterval @default(MONTHLY)
+  features    String[]                 // Lista de features
+  active      Boolean                  @default(true)
+  trialDays   Int                      @default(0) // Dias de trial gratuito
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
+
+  subscriptions          Subscription[]
+  subscriptionPlanCourse SubscriptionPlanCourse[]
+
+  @@map("subscription_plans")
+}
+
+model SubscriptionPlanCourse {
+  id                 String   @id @default(uuid())
+  subscriptionPlanId String
+  courseId           String
+  createdAt          DateTime @default(now())
+
+  subscriptionPlan SubscriptionPlan @relation(fields: [subscriptionPlanId], references: [id], onDelete: Cascade)
+  course           Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionPlanId, courseId])
+  @@map("subscription_plan_courses")
+}
+
+model Subscription {
+  id                 String             @id @default(uuid())
+  userId             String
+  subscriptionPlanId String
+  status             SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  canceledAt         DateTime?
+  stripeSubscriptionId String?         // ID from Stripe if using Stripe
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptionPlan SubscriptionPlan @relation(fields: [subscriptionPlanId], references: [id])
+
+  @@map("subscriptions")
+}
+
+model StreamingToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  lessonId  String
+  used      Boolean  @default(false)
+  usedAt    DateTime?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([token])
+  @@index([userId, lessonId])
+  @@map("streaming_tokens")
+}
